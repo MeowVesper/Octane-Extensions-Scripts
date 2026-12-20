@@ -9,4 +9,5 @@ My planning list to publish:
 - [x] Octane Trade+ (Not finished, may update it somewhen)
 - [ ] Octane Better Search (Didnt start yet...)
 - [ ] View Banned users (Didnt start yet, dont know is it possible, but im trying to find a way.)
+
 This is not full list, more ideas will come soon.
