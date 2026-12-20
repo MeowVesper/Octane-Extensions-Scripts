@@ -19,6 +19,9 @@
 // This version is using docs from official websites (octane.wtf/docs, octomons.wtf/docs), the script is completely safe, you can check the code by yourself.
 // The license of the script cannot let you modify the script, please report any bugs/suggestions in requests.
 // The script is containing two modifies: Mass trade sender and Limited Calculator
+// To extract owners from limited, octomons has this api: /apisite/inventory/v2/assets/{assetId}/owners?limit=100&sortOrder=Asc
+// And sending mass trades by POST variable /apisite/trades/v1/trades/send
+// Also script has retry mechanism, so you dont need to request new trades!
 
 (function () {
   'use strict';
@@ -265,7 +268,7 @@
       thumb: assetThumb(assetId),
     };
   }
-
+// For now it has css part which was written by AI cus im bad in css!
   function injectStyles() {
     if (qs('#otp-styles')) return;
     const s = document.createElement('style');
