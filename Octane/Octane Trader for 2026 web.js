@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Octane Trades+
 // @namespace    https://octane.wtf/
-// @version      2.0.1
+// @version      2.2.0
 // @description  Mass trader plus calculator inside of this script for my beloved Octane <3
 // @author       Vesper (MeowVesper in github)
 // @match        https://octane.wtf/trades*
@@ -25,7 +25,7 @@
 
 (function () {
   'use strict';
-  
+
 // Asked AI to setup colors for styles, thanks to Claude Sonnet ;3
   const OCTANE = 'https://octane.wtf';
   const OCTOMONS = 'https://octomons.wtf';
@@ -49,7 +49,7 @@
   }
 
   function fmt(n) {
-    if (n == null || Number.isNaN(n)) return '—';
+    if (n == null || Number.isNaN(n)) return '-';
     return Number(n).toLocaleString('en-US');
   }
 
@@ -223,6 +223,7 @@
               String(ownerId),
             uaid: uaid != null ? Number(uaid) : null,
             serial: e.serialNumber ?? e.serial ?? null,
+            assetId: Number(assetId),
           });
         }
       }
@@ -399,7 +400,7 @@
       .otp-want-card .info .sub { font-size: 12px; color: #888; margin-top: 2px; }
 
       .otp-owners {
-        margin-top: 10px; max-height: 200px; overflow: auto;
+        margin-top: 10px; max-height: 220px; overflow: auto;
         background: #0e0e10; border: 1px solid #222; border-radius: 10px;
       }
       .otp-owner-row {
@@ -413,8 +414,13 @@
       .otp-owner-row .uname { color: #ddd; font-weight: 500; }
       .otp-owner-row .uid { color: #666; margin-left: 6px; }
       .otp-owner-row .serial { margin-left: auto; color: #888; }
+      .otp-owner-row .apply-btn {
+        margin-left: 8px; background: ${ACCENT}; color: #121214;
+        border: none; border-radius: 6px; padding: 4px 10px; font-size: 11px;
+        font-weight: 600; cursor: pointer;
+      }
+      .otp-owner-row .apply-btn:hover { filter: brightness(0.92); }
 
-      /* progress */
       #otp-progress {
         position: absolute; inset: 0; z-index: 5;
         background: rgba(10,10,12,.92); border-radius: 14px;
@@ -480,7 +486,6 @@
       #otp-progress.success-mode .otp-done-msg { display: block; }
       #otp-progress.success-mode .otp-prog-title { color: ${GREEN}; }
 
-      /* calculator */
       .otc-sides {
         display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
       }
@@ -593,12 +598,53 @@
       }
       .otp-view { display: none; }
       .otp-view.on { display: block; }
+
+      .otp-req-slots {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+        min-height: 90px; margin-bottom: 10px;
+      }
+      .otp-req-slot {
+        background: #1a1a1e; border: 1px dashed #2e2e36; border-radius: 10px;
+        aspect-ratio: 1; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; position: relative;
+        overflow: hidden;
+      }
+      .otp-req-slot.filled {
+        border-style: solid; border-color: #333; cursor: pointer;
+      }
+      .otp-req-slot.filled:hover { border-color: #555; }
+      .otp-req-slot img { width: 70%; height: 70%; object-fit: contain; }
+      .otp-req-slot .rm {
+        position: absolute; top: 3px; right: 5px;
+        color: #888; font-size: 14px; line-height: 1; cursor: pointer;
+        background: rgba(0,0,0,.5); border-radius: 4px; padding: 0 4px;
+      }
+      .otp-req-slot .rm:hover { color: #fff; }
+      .otp-req-slot .serial-badge {
+        position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+        background: rgba(139,92,246,.85); color: #fff; font-size: 10px;
+        font-weight: 600; padding: 1px 6px; border-radius: 999px;
+      }
+
+      .otp-serial-toggle {
+        display: flex; align-items: center; gap: 6px;
+        font-size: 12px; color: #9a9aaa; cursor: pointer;
+        user-select: none;
+      }
+      .otp-serial-toggle input { accent-color: ${PURPLE}; }
+      .otp-serial-toggle.on { color: ${ACCENT}; }
+
+      .otp-serial-search-box {
+        display: none; margin-bottom: 10px;
+      }
+      .otp-serial-search-box.show { display: block; }
     `;
     document.head.appendChild(s);
   }
 
   let abortSend = false;
-  let activeTab = 'mass'; 
+  let activeTab = 'mass';
+  let sendDelay = DEFAULT_DELAY;
 
   function closeOverlay() {
     abortSend = true;
@@ -619,7 +665,9 @@
         </h2>
         <div class="otp-faq-box" id="otp-faq-box">
           This script can let you send trade requests just by some apis good luck using ig.
-          Calculator uses Octomons RAP &amp; values. Default value = assigned value, else RAP.
+          Calculator uses Octomons rap &amp; values. Default value = assigned value, else rap
+          Mass trade (normal): finds owners who have ALL selected items and sends one trade requesting all of them
+          Serial mode: search item + serial -> apply specific limiteds to the request slots.
         </div>
         <div class="otp-tabs">
           <button type="button" class="otp-tab ${activeTab === 'mass' ? 'on' : ''}" data-tab="mass">Mass trade</button>
@@ -645,6 +693,14 @@
       };
     });
   }
+
+  const massState = {
+    requestItems: [],
+    catalogSearch: '',
+    catalogSort: 'value_desc',
+    catalogPage: 1,
+    serialMode: false,
+  };
 
   async function initMassTrade() {
     const root = qs('#otp-view-mass');
@@ -673,19 +729,43 @@
       <div class="otp-row" style="margin-top:8px">
         <label style="font-size:12px;color:#888">+ Robux</label>
         <input type="number" id="otp-my-robux" min="0" value="0">
+        <label style="font-size:12px;color:#888;margin-left:12px">Delay (ms)</label>
+        <input type="number" id="otp-delay" min="400" step="100" value="${DEFAULT_DELAY}">
       </div>
 
-      <div class="otp-section-label"><strong>Item you want to trade</strong></div>
-      <div class="otp-row">
-        <input type="text" id="otp-want-asset" placeholder="Enter asset id plz">
-        <button class="otp-btn primary" id="otp-apply-want">Apply</button>
+      <div class="otp-section-label">
+        <strong>Items you want to request (up to 4)</strong>
+        <label class="otp-serial-toggle" id="otp-serial-toggle-label">
+          <input type="checkbox" id="otp-serial-mode"> Serial mode
+        </label>
       </div>
-      <div class="otp-want-card-wrap" id="otp-want-wrap" style="display:none">
-        <div class="otp-want-card" id="otp-want-card"></div>
-        <div style="margin-top:8px">
-          <button class="otp-btn" id="otp-view-owners" type="button">View owners</button>
+      <p class="otp-hint-sm" id="otp-req-hint">Normal mode: finds owners who have ALL selected items.</p>
+      <div class="otp-req-slots" id="otp-req-slots"></div>
+
+      <div class="otp-serial-search-box" id="otp-serial-search-box">
+        <div class="otp-row">
+          <input type="text" id="otp-serial-item-search" placeholder="Search item">
+          <input type="number" id="otp-serial-num" min="1" placeholder="Serial #" style="width:90px">
+          <button class="otp-btn primary" id="otp-serial-find" type="button">Search</button>
         </div>
-        <div class="otp-owners" id="otp-owners-list" style="display:none"></div>
+        <div id="otp-serial-results" class="otp-owners" style="display:none;margin-top:8px"></div>
+        <div class="otp-status" id="otp-serial-status"></div>
+      </div>
+
+      <div id="otp-normal-catalog">
+        <div class="otp-catalog-head">
+          <input type="search" id="otp-mass-search" placeholder="Search items to request">
+          <select id="otp-mass-sort">
+            <option value="value_desc">Value (High to Low)</option>
+            <option value="value_asc">Value (Low to High)</option>
+            <option value="rap_desc">RAP (High to Low)</option>
+            <option value="rap_asc">RAP (Low to High)</option>
+            <option value="name_asc">Name (A–Z)</option>
+          </select>
+        </div>
+        <div class="otp-grid tall" id="otp-mass-grid"></div>
+        <div class="otp-pager" id="otp-mass-pager"></div>
+        <div class="otp-status" id="otp-mass-status"></div>
       </div>
 
       <div class="otp-row" style="margin-top:16px">
@@ -710,14 +790,14 @@
 
     const selectedUaids = new Set();
     let myItems = [];
-    let owners = [];
-    let wantAssetId = null;
 
     try {
       await getItemDetails();
       const raw = await getCollectibles(myId);
       myItems = raw.map(normInvItem).filter((x) => x.uaid && x.assetId);
       sortAndRender();
+      renderMassRequestSlots();
+      renderMassCatalog();
     } catch (e) {
       const grid = qs('#otp-my-grid');
       if (grid) {
@@ -726,6 +806,42 @@
     }
 
     qs('#otp-sort').onchange = () => sortAndRender();
+    qs('#otp-delay').oninput = (e) => {
+      sendDelay = Math.max(400, Number(e.target.value) || DEFAULT_DELAY);
+    };
+    qs('#otp-my-robux')?.addEventListener('input', updateSendEnabled);
+
+    qs('#otp-serial-mode').onchange = (e) => {
+      massState.serialMode = e.target.checked;
+      const label = qs('#otp-serial-toggle-label');
+      label.classList.toggle('on', massState.serialMode);
+      qs('#otp-serial-search-box').classList.toggle('show', massState.serialMode);
+      qs('#otp-normal-catalog').style.display = massState.serialMode ? 'none' : 'block';
+      qs('#otp-req-hint').textContent = massState.serialMode
+        ? 'Serial mode: search item + serial, then Apply to add specific limiteds.'
+        : 'Normal mode: finds owners who have ALL selected items.';
+      massState.requestItems = [];
+      renderMassRequestSlots();
+      updateSendEnabled();
+      qs('#otp-serial-results').style.display = 'none';
+      qs('#otp-serial-status').textContent = '';
+    };
+
+    qs('#otp-mass-search').oninput = (e) => {
+      massState.catalogSearch = e.target.value;
+      massState.catalogPage = 1;
+      renderMassCatalog();
+    };
+    qs('#otp-mass-sort').onchange = (e) => {
+      massState.catalogSort = e.target.value;
+      massState.catalogPage = 1;
+      renderMassCatalog();
+    };
+
+    qs('#otp-send').onclick = () => startSending(myId, selectedUaids);
+
+    // Serial search
+    qs('#otp-serial-find').onclick = () => doSerialSearch(myId);
 
     function sortAndRender() {
       const mode = qs('#otp-sort')?.value || 'serial_asc';
@@ -766,7 +882,7 @@
         card.innerHTML = `
           <img src="${it.thumb}" alt="" loading="lazy" onerror="this.style.opacity=.3">
           <div class="name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
-          <div class="meta">#${it.serial ?? '—'} · RAP ${fmt(it.rap)}</div>
+          <div class="meta">#${it.serial ?? '-'} · RAP ${fmt(it.rap)}</div>
         `;
         card.onclick = () => {
           if (selectedUaids.has(it.uaid)) selectedUaids.delete(it.uaid);
@@ -786,177 +902,447 @@
       if (!btn) return;
       const hasOffer =
         selectedUaids.size > 0 || Number(qs('#otp-my-robux')?.value) > 0;
-      btn.disabled = !(hasOffer && owners.length && wantAssetId);
+      btn.disabled = !(hasOffer && massState.requestItems.length > 0);
     }
-    qs('#otp-my-robux')?.addEventListener('input', updateSendEnabled);
 
-    qs('#otp-apply-want').onclick = async () => {
-      const assetId = Number(qs('#otp-want-asset').value.trim());
-      if (!assetId) return;
-      wantAssetId = assetId;
-      owners = [];
-      const wrap = qs('#otp-want-wrap');
-      const card = qs('#otp-want-card');
-      const oList = qs('#otp-owners-list');
-      oList.style.display = 'none';
-      oList.innerHTML = '';
-      wrap.style.display = 'block';
-
-      await getItemDetails();
-      const name = itemName(assetId);
-      const rap = itemRap(assetId);
-      const value = itemDefaultValue(assetId);
-      card.innerHTML = `
-        <img src="${assetThumb(assetId)}" alt="" onerror="this.style.opacity=.3">
-        <div class="info">
-          <div class="title">${escapeHtml(String(name))}</div>
-          <div class="sub">Asset ${assetId} · RAP ${fmt(rap)} · Value ${fmt(value)}</div>
-        </div>
-      `;
-      updateSendEnabled();
-    };
-
-    qs('#otp-view-owners').onclick = async () => {
-      if (!wantAssetId) return;
-      const btn = qs('#otp-view-owners');
-      const oList = qs('#otp-owners-list');
-      btn.disabled = true;
-      btn.textContent = 'Loading…';
-      try {
-        owners = await getOwners(wantAssetId);
-        owners = owners.filter((o) => o.userId !== myId && o.uaid);
-        oList.style.display = 'block';
-        if (!owners.length) {
-          oList.innerHTML = `<div class="otp-owner-row" style="color:#888">No public owners found</div>`;
-        } else {
-          oList.innerHTML = owners
-            .map(
-              (o) => `
-            <div class="otp-owner-row">
-              <img src="${avatarUrl(o.userId)}" alt="" loading="lazy" onerror="this.style.opacity=.4">
-              <span class="uname">${escapeHtml(o.name)}</span>
-              <span class="uid">${o.userId}</span>
-              <span class="serial">#${o.serial ?? '—'}</span>
-            </div>`
-            )
-            .join('');
+    function renderMassRequestSlots() {
+      const el = qs('#otp-req-slots');
+      if (!el) return;
+      el.innerHTML = '';
+      for (let i = 0; i < MAX_SIDE; i++) {
+        const it = massState.requestItems[i];
+        const slot = document.createElement('div');
+        slot.className = 'otp-req-slot' + (it ? ' filled' : '');
+        if (it) {
+          const serialBadge =
+            it.serial != null
+              ? `<span class="serial-badge">#${it.serial}</span>`
+              : '';
+          slot.innerHTML = `
+            <span class="rm" title="Remove">×</span>
+            <img src="${assetThumb(it.id)}" alt="" loading="lazy" onerror="this.style.opacity=.3">
+            ${serialBadge}
+          `;
+          const remove = () => {
+            massState.requestItems.splice(i, 1);
+            renderMassRequestSlots();
+            if (!massState.serialMode) renderMassCatalog();
+            updateSendEnabled();
+          };
+          slot.querySelector('.rm').onclick = (e) => {
+            e.stopPropagation();
+            remove();
+          };
+          slot.onclick = remove;
         }
-        updateSendEnabled();
-      } catch (_) {
-        oList.style.display = 'block';
-        oList.innerHTML = `<div class="otp-owner-row" style="color:#f87171">Failed to load owners</div>`;
+        el.appendChild(slot);
       }
-      btn.disabled = false;
-      btn.textContent = 'View owners';
-    };
-
-    qs('#otp-send').onclick = () => startSending(myId, selectedUaids, owners);
-  }
-
-  async function startSending(myId, selectedUaids, owners) {
-    const myUaids = [...selectedUaids];
-    const myRobux = Number(qs('#otp-my-robux')?.value) || 0;
-    if (!myUaids.length && !myRobux) return;
-    if (!owners.length) return;
-
-    abortSend = false;
-    const prog = qs('#otp-progress');
-    const fill = qs('#otp-bar-fill');
-    const pct = qs('#otp-pct');
-    const feed = qs('#otp-feed');
-    const title = qs('#otp-progress .otp-prog-title');
-    const doneMsg = qs('#otp-done-msg');
-
-    prog.classList.remove('hidden', 'success-mode');
-    if (title) title.innerHTML = 'Sending trades<span class="dots"></span>';
-    if (doneMsg) {
-      doneMsg.style.display = '';
-      doneMsg.style.color = '';
-      doneMsg.textContent = 'All done';
-    }
-    fill.style.width = '0%';
-    pct.textContent = '0%';
-    feed.innerHTML = '';
-
-    const total = owners.length;
-    let done = 0;
-
-    function setProgress() {
-      const p = total ? Math.round((done / total) * 100) : 100;
-      fill.style.width = p + '%';
-      pct.textContent = p + '%';
     }
 
-    function addFeed(o, statusText, cls) {
-      const row = document.createElement('div');
-      row.className = 'otp-feed-row';
-      row.innerHTML = `
-        <img src="${avatarUrl(o.userId)}" alt="" onerror="this.style.opacity=.4">
-        <span class="name">${escapeHtml(o.name)}</span>
-        <span class="status ${cls}">${escapeHtml(statusText)}</span>
-      `;
-      feed.appendChild(row);
-      feed.scrollTop = feed.scrollHeight;
-      return row;
-    }
-
-    for (const o of owners) {
-      if (abortSend) break;
-
-      const row = addFeed(o, 'sending…', 'wait');
-      let success = false;
-      let attempts = 0;
-
-      while (!success && !abortSend && attempts < 8) {
-        attempts++;
-        const r = await sendTrade(
-          myId,
-          o.userId,
-          myUaids,
-          [o.uaid],
-          myRobux || null
+    function filteredMassCatalog() {
+      let list = allCatalog.slice();
+      const q = massState.catalogSearch.trim().toLowerCase();
+      if (q) {
+        list = list.filter(
+          (it) =>
+            it.name.toLowerCase().includes(q) ||
+            String(it.id).includes(q) ||
+            (it.acronym && it.acronym.toLowerCase().includes(q))
         );
+      }
+      list.sort((a, b) => {
+        switch (massState.catalogSort) {
+          case 'value_asc':
+            return (a.defaultValue || 0) - (b.defaultValue || 0);
+          case 'rap_desc':
+            return (b.rap || 0) - (a.rap || 0);
+          case 'rap_asc':
+            return (a.rap || 0) - (b.rap || 0);
+          case 'name_asc':
+            return a.name.localeCompare(b.name);
+          case 'value_desc':
+          default:
+            return (b.defaultValue || 0) - (a.defaultValue || 0);
+        }
+      });
+      return list;
+    }
 
-        if (r.ok) {
-          success = true;
-          row.querySelector('.status').textContent = 'ok, sent';
-          row.querySelector('.status').className = 'status ok';
-        } else if (isRateLimited(r)) {
-          row.querySelector('.status').textContent =
-            'rate limited, waiting a little then request again…';
-          row.querySelector('.status').className = 'status wait';
-          await sleep(DEFAULT_DELAY + attempts * 600);
-        } else {
-          const msg =
-            r.data?.errors?.[0]?.message ||
-            (typeof r.data === 'string' ? r.data : null) ||
-            `error ${r.status}`;
-          row.querySelector('.status').textContent = String(msg).slice(0, 80);
-          row.querySelector('.status').className = 'status fail';
-          break;
+    function renderMassCatalog() {
+      const grid = qs('#otp-mass-grid');
+      const pager = qs('#otp-mass-pager');
+      const status = qs('#otp-mass-status');
+      if (!grid) return;
+
+      const list = filteredMassCatalog();
+      const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+      if (massState.catalogPage > pages) massState.catalogPage = pages;
+      const start = (massState.catalogPage - 1) * PAGE_SIZE;
+      const pageItems = list.slice(start, start + PAGE_SIZE);
+      const reqIds = new Set(massState.requestItems.map((x) => x.id));
+
+      grid.innerHTML = '';
+      for (const it of pageItems) {
+        const card = document.createElement('div');
+        card.className = 'otp-card' + (reqIds.has(it.id) ? ' in-request' : '');
+        card.innerHTML = `
+          <img src="${assetThumb(it.id)}" alt="" loading="lazy" onerror="this.style.opacity=.3">
+          <div class="name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+          <div class="meta">RAP ${fmt(it.rap)}</div>
+          <div class="meta">Value <span class="v">${fmt(it.defaultValue)}</span></div>
+        `;
+        card.onclick = () => {
+          if (reqIds.has(it.id)) return;
+          if (massState.requestItems.length >= MAX_SIDE) return;
+          massState.requestItems.push({
+            id: it.id,
+            name: it.name,
+            rap: it.rap,
+            defaultValue: it.defaultValue,
+            uaid: null,
+            serial: null,
+            ownerId: null,
+            ownerName: null,
+          });
+          renderMassRequestSlots();
+          renderMassCatalog();
+          updateSendEnabled();
+        };
+        grid.appendChild(card);
+      }
+
+      pager.innerHTML = '';
+      const prev = document.createElement('button');
+      prev.textContent = '‹';
+      prev.disabled = massState.catalogPage <= 1;
+      prev.onclick = () => {
+        massState.catalogPage--;
+        renderMassCatalog();
+      };
+      pager.appendChild(prev);
+
+      const maxButtons = 7;
+      let from = Math.max(1, massState.catalogPage - 3);
+      let to = Math.min(pages, from + maxButtons - 1);
+      from = Math.max(1, to - maxButtons + 1);
+      for (let p = from; p <= to; p++) {
+        const b = document.createElement('button');
+        b.textContent = String(p);
+        if (p === massState.catalogPage) b.className = 'on';
+        b.onclick = () => {
+          massState.catalogPage = p;
+          renderMassCatalog();
+        };
+        pager.appendChild(b);
+      }
+
+      const next = document.createElement('button');
+      next.textContent = '›';
+      next.disabled = massState.catalogPage >= pages;
+      next.onclick = () => {
+        massState.catalogPage++;
+        renderMassCatalog();
+      };
+      pager.appendChild(next);
+
+      if (status) {
+        status.textContent = `${list.length} limiteds · page ${massState.catalogPage}/${pages}`;
+      }
+    }
+
+    async function doSerialSearch(myId) {
+      const searchQ = qs('#otp-serial-item-search').value.trim().toLowerCase();
+      const serial = Number(qs('#otp-serial-num').value);
+      const status = qs('#otp-serial-status');
+      const results = qs('#otp-serial-results');
+
+      if (!searchQ || !serial || serial < 1) {
+        status.textContent = 'Enter item name/id and a serial number.';
+        results.style.display = 'none';
+        return;
+      }
+
+      status.textContent = 'Searching…';
+      results.style.display = 'none';
+      results.innerHTML = '';
+
+      const hits = allCatalog.filter(
+        (it) =>
+          it.name.toLowerCase().includes(searchQ) ||
+          String(it.id).includes(searchQ) ||
+          (it.acronym && it.acronym.toLowerCase().includes(searchQ))
+      );
+
+      if (!hits.length) {
+        status.textContent = 'No items matched that search.';
+        return;
+      }
+
+      const toCheck = hits.slice(0, 5);
+      let found = [];
+
+      for (const item of toCheck) {
+        try {
+          const owners = await getOwners(item.id);
+          for (const o of owners) {
+            if (
+              o.userId !== myId &&
+              o.uaid &&
+              o.serial != null &&
+              Number(o.serial) === serial
+            ) {
+              found.push({
+                item,
+                owner: o,
+              });
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!found.length) {
+        status.textContent = `No public owner found for serial #${serial}.`;
+        results.style.display = 'none';
+        return;
+      }
+
+      status.textContent = `Found ${found.length} match${found.length > 1 ? 'es' : ''}`;
+      results.style.display = 'block';
+      results.innerHTML = found
+        .map(
+          (f, idx) => `
+        <div class="otp-owner-row" data-idx="${idx}">
+          <img src="${assetThumb(f.item.id)}" alt="" style="width:28px;height:28px;border-radius:6px;object-fit:contain">
+          <span class="uname">${escapeHtml(f.item.name)}</span>
+          <span class="uid">${escapeHtml(f.owner.name)} (${f.owner.userId})</span>
+          <span class="serial">#${f.owner.serial}</span>
+          <button type="button" class="apply-btn" data-idx="${idx}">Apply</button>
+        </div>`
+        )
+        .join('');
+
+      results.querySelectorAll('.apply-btn').forEach((btn) => {
+        btn.onclick = () => {
+          const idx = Number(btn.getAttribute('data-idx'));
+          const f = found[idx];
+          if (!f) return;
+          if (massState.requestItems.length >= MAX_SIDE) {
+            status.textContent = 'Request slots full (max 4).';
+            return;
+          }
+          // prevent exact duplicate
+          if (
+            massState.requestItems.some(
+              (x) => x.uaid === f.owner.uaid
+            )
+          ) {
+            status.textContent = 'That exact limited is already in the request list.';
+            return;
+          }
+          massState.requestItems.push({
+            id: f.item.id,
+            name: f.item.name,
+            rap: f.item.rap,
+            defaultValue: f.item.defaultValue,
+            uaid: f.owner.uaid,
+            serial: f.owner.serial,
+            ownerId: f.owner.userId,
+            ownerName: f.owner.name,
+          });
+          renderMassRequestSlots();
+          updateSendEnabled();
+          status.textContent = `Added ${f.item.name} #${f.owner.serial} from ${f.owner.name}`;
+        };
+      });
+    }
+
+    // Intersection of owners who have ALL requested assets
+    async function findOwnersWithAll(assetIds, myId) {
+      if (!assetIds.length) return [];
+
+      const ownersByAsset = {};
+      for (const id of assetIds) {
+        ownersByAsset[id] = await getOwners(id);
+      }
+
+      const userMap = new Map();
+
+      for (const assetId of assetIds) {
+        for (const o of ownersByAsset[assetId]) {
+          if (o.userId === myId || !o.uaid) continue;
+          if (!userMap.has(o.userId)) {
+            userMap.set(o.userId, {
+              name: o.name,
+              uaids: new Map(),
+            });
+          }
+          // keep first uaid found for that asset (any serial)
+          if (!userMap.get(o.userId).uaids.has(assetId)) {
+            userMap.get(o.userId).uaids.set(assetId, o.uaid);
+          }
         }
       }
 
-      done++;
-      setProgress();
-      if (!abortSend) await sleep(DEFAULT_DELAY);
+      const result = [];
+      for (const [userId, data] of userMap) {
+        if (data.uaids.size === assetIds.length) {
+          result.push({
+            userId,
+            name: data.name,
+            uaids: assetIds.map((id) => data.uaids.get(id)),
+          });
+        }
+      }
+      return result;
     }
 
-    setProgress();
-    if (!abortSend) {
-      prog.classList.add('success-mode');
-      if (title) title.textContent = 'Completed';
-      const okCount = feed.querySelectorAll('.status.ok').length;
-      const failCount = feed.querySelectorAll('.status.fail').length;
+    async function startSending(myId, selectedUaids) {
+      const myUaids = [...selectedUaids];
+      const myRobux = Number(qs('#otp-my-robux')?.value) || 0;
+      if (!myUaids.length && !myRobux) return;
+      if (!massState.requestItems.length) return;
+
+      abortSend = false;
+
+      const prog = qs('#otp-progress');
+      const fill = qs('#otp-bar-fill');
+      const pct = qs('#otp-pct');
+      const feed = qs('#otp-feed');
+      const title = qs('#otp-progress .otp-prog-title');
+      const doneMsg = qs('#otp-done-msg');
+
+      prog.classList.remove('hidden', 'success-mode');
+      if (title) title.innerHTML = 'Sending trades<span class="dots"></span>';
       if (doneMsg) {
-        doneMsg.textContent = `Completed — ${okCount} sent, ${failCount} failed`;
+        doneMsg.style.display = '';
+        doneMsg.style.color = '';
+        doneMsg.textContent = 'All done';
       }
-    } else {
-      if (title) title.textContent = 'Stopped';
-      if (doneMsg) {
-        doneMsg.style.display = 'block';
-        doneMsg.style.color = '#fbbf24';
-        doneMsg.textContent = 'Stopped by user';
+      fill.style.width = '0%';
+      pct.textContent = '0%';
+      feed.innerHTML = '';
+
+      let targets = [];
+
+      if (massState.serialMode) {
+        // Group specific limiteds by owner
+        const byOwner = new Map();
+        for (const it of massState.requestItems) {
+          if (!it.uaid || !it.ownerId) continue;
+          if (!byOwner.has(it.ownerId)) {
+            byOwner.set(it.ownerId, {
+              userId: it.ownerId,
+              name: it.ownerName || String(it.ownerId),
+              uaids: [],
+            });
+          }
+          const entry = byOwner.get(it.ownerId);
+          if (!entry.uaids.includes(it.uaid) && entry.uaids.length < 4) {
+            entry.uaids.push(it.uaid);
+          }
+        }
+        targets = [...byOwner.values()];
+      } else {
+        // Normal mode: intersection of owners who own ALL assets
+        const assetIds = [
+          ...new Set(massState.requestItems.map((x) => x.id)),
+        ];
+        if (title) title.innerHTML = 'Finding owners<span class="dots"></span>';
+        targets = await findOwnersWithAll(assetIds, myId);
+      }
+
+      if (!targets.length) {
+        prog.classList.add('hidden');
+        alert(
+          massState.serialMode
+            ? 'No valid specific limiteds to send to.'
+            : 'No owners found who have all of the selected items.'
+        );
+        return;
+      }
+
+      if (title) title.innerHTML = 'Sending trades<span class="dots"></span>';
+
+      const total = targets.length;
+      let done = 0;
+
+      function setProgress() {
+        const p = total ? Math.round((done / total) * 100) : 100;
+        fill.style.width = p + '%';
+        pct.textContent = p + '%';
+      }
+
+      function addFeed(o, statusText, cls) {
+        const row = document.createElement('div');
+        row.className = 'otp-feed-row';
+        row.innerHTML = `
+          <img src="${avatarUrl(o.userId)}" alt="" onerror="this.style.opacity=.4">
+          <span class="name">${escapeHtml(o.name)}</span>
+          <span class="status ${cls}">${escapeHtml(statusText)}</span>
+        `;
+        feed.appendChild(row);
+        feed.scrollTop = feed.scrollHeight;
+        return row;
+      }
+
+      for (const o of targets) {
+        if (abortSend) break;
+
+        const row = addFeed(o, 'sending…', 'wait');
+        let success = false;
+        let attempts = 0;
+
+        while (!success && !abortSend && attempts < 8) {
+          attempts++;
+          const r = await sendTrade(
+            myId,
+            o.userId,
+            myUaids,
+            o.uaids.slice(0, 4),
+            myRobux || null
+          );
+
+          if (r.ok) {
+            success = true;
+            row.querySelector('.status').textContent = 'ok, sent';
+            row.querySelector('.status').className = 'status ok';
+          } else if (isRateLimited(r)) {
+            row.querySelector('.status').textContent =
+              'rate limited, waiting…';
+            row.querySelector('.status').className = 'status wait';
+            await sleep(sendDelay + attempts * 600);
+          } else {
+            const msg =
+              r.data?.errors?.[0]?.message ||
+              (typeof r.data === 'string' ? r.data : null) ||
+              `error ${r.status}`;
+            row.querySelector('.status').textContent = String(msg).slice(0, 80);
+            row.querySelector('.status').className = 'status fail';
+            break;
+          }
+        }
+
+        done++;
+        setProgress();
+        if (!abortSend) await sleep(sendDelay);
+      }
+
+      setProgress();
+      if (!abortSend) {
+        prog.classList.add('success-mode');
+        if (title) title.textContent = 'Completed';
+        const okCount = feed.querySelectorAll('.status.ok').length;
+        const failCount = feed.querySelectorAll('.status.fail').length;
+        if (doneMsg) {
+          doneMsg.textContent = `Completed - ${okCount} sent, ${failCount} failed`;
+        }
+      } else {
+        if (title) title.textContent = 'Stopped';
+        if (doneMsg) {
+          doneMsg.style.display = 'block';
+          doneMsg.style.color = '#fbbf24';
+          doneMsg.textContent = 'Stopped by user';
+        }
       }
     }
   }
@@ -1004,7 +1390,7 @@
 
     const o = sideTotals('offer');
     const r = sideTotals('request');
-    
+
     const dVal = r.value - o.value;
     const dRap = r.rap - o.rap;
 
